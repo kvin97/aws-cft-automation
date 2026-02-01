@@ -1,0 +1,241 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: This is to create a test pipeline for AWS CFT automation
+Parameters:
+  AppName:
+    Description: Name of the app
+    Type: String
+    Default: App Name You Want
+  S3ObjectKey:
+    Description: S3 Source Object Key For Source S3 Stage
+    Type: String
+    Default: S3 Source Object Key You Want
+
+Resources:
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: !Ref AWS::StackName
+      RoleArn: !GetAtt CodePipelineRole.Arn
+      ArtifactStore:
+        Location: !Ref PipelineBucket
+        Type: S3
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: Source-Action
+              ActionTypeId:
+                Category: Source
+                Owner: AWS
+                Version: 1
+                Provider: S3
+              OutputArtifacts:
+                - Name: !Sub ${AWS::StackName}-source-artifact
+              Configuration:
+                S3Bucket: !Ref SourceBucket
+                S3ObjectKey: !Ref S3ObjectKey
+                PollForSourceChanges: false
+              RunOrder: 1
+        - Name: Build-And-Deploy
+          Actions:
+            - Name: Build
+              ActionTypeId:
+                Category: Build
+                Owner: AWS
+                Version: 1
+                Provider: CodeBuild
+              InputArtifacts:
+                - Name: !Sub ${AWS::StackName}-source-artifact
+              OutputArtifacts:
+                - Name: !Sub ${AWS::StackName}-build-artifact
+              Configuration:
+                ProjectName: !Ref CodeBuild
+
+  CodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Join
+        - ''
+        - - CodeBuildRole
+          - '-'
+          - !Ref AWS::StackName
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - codebuild.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Path: /service-role/
+      Policies:
+        - PolicyName: root
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                  - s3:ListBucket
+                  - s3:HeadBucket
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:GetBucketVersioning
+                  - s3:PutObject
+                  - s3:PutObjectAcl
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Join
+                    - ''
+                    - - !GetAtt PipelineBucket.Arn
+                      - /*
+              - Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                  - s3:ListBucket
+                  - s3:HeadBucket
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:GetBucketVersioning
+                  - s3:PutObject
+                  - s3:PutObjectAcl
+                Resource:
+                  - !GetAtt DeployBucket.Arn
+                  - !Join
+                    - ''
+                    - - !GetAtt DeployBucket.Arn
+                      - /*
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeDhcpOptions
+                  - ec2:CreateNetworkInterfacePermission
+                  - ec2:CreateNetworkInterface
+                  - ec2:DeleteNetworkInterfacePermission
+                  - ec2:DeleteNetworkInterface
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - cloudfront:CreateInvalidation
+                Resource:
+                  - '*'
+
+  CodePipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Join
+        - ''
+        - - CodePipelineRole
+          - '-'
+          - !Ref AWS::StackName
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - codepipeline.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Policies:
+        - PolicyName: root
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                  - s3:ListBucket
+                  - s3:HeadBucket
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:GetBucketVersioning
+                  - s3:PutObject
+                  - s3:PutObjectAcl
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Join
+                    - ''
+                    - - !GetAtt PipelineBucket.Arn
+                      - /*
+                  - !Sub arn:aws:s3:::${SourceBucket}*
+                  - !Sub arn:aws:s3:::${SourceBucket}/*
+              - Effect: Allow
+                Action:
+                  - codebuild:BatchGetBuilds
+                  - codebuild:StartBuild
+                Resource: '*'
+  CodeBuild:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub ${AWS::StackName}-build
+      Description: !Sub ${AWS::StackName} build
+      ServiceRole: !GetAtt CodeBuildRole.Arn
+      Artifacts:
+        Type: CODEPIPELINE
+      Environment:
+        ComputeType: BUILD_GENERAL1_SMALL
+        Type: LINUX_CONTAINER
+        Image: aws/codebuild/standard:5.0
+        EnvironmentVariables:
+          - Name: DEPLOY_BUCKET
+            Value: !Ref DeployBucket
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: buildspec-dev.yaml
+      Tags:
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: StackName
+          Value: !Ref AWS::StackName
+
+  PipelineBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-bucket
+      Tags:
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: StackName
+          Value: !Ref AWS::StackName
+
+  SourceBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-source-bucket
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: StackName
+          Value: !Ref AWS::StackName
+
+  DeployBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-deploy-bucket
+      Tags:
+        - Key: AppName
+          Value: !Ref AppName
+        - Key: StackName
+          Value: !Ref AWS::StackName
+
+Outputs:
+  Pipeline:
+    Value: !Ref Pipeline
+  CodeBuild:
+    Value: !Ref CodeBuild
+  CodeBuildRole:
+    Value: !Ref CodeBuildRole
+  CodePipelineRole:
+    Value: !Ref CodePipelineRole
+  SourceBucket:
+    Value: !Ref SourceBucket
+  PipelineBucket:
+    Value: !Ref PipelineBucket
+  DeployBucket:
+    Value: !Ref DeployBucket

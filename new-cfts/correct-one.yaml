@@ -1,0 +1,416 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: Cloudformation template for Auto Motive Monitoring UI pipeline
+
+Parameters:
+  # Tagging Params
+  ApplicationName:
+    Description: Name of application
+    Type: String
+    Default: "AutoMotive"
+    MinLength: "1"
+    MaxLength: "255"
+    AllowedPattern: '[\x20-\x7E]*'
+    ConstraintDescription: Must contain only ASCII characters.
+  Owner:
+    Description: Name of application owner
+    Type: String
+    Default: kavinduvsomadasa@gmail.com
+    MinLength: "1"
+    MaxLength: "255"
+  ApplicationSubName:
+    Description: Application SubName
+    Type: String
+    Default: "Auto Motive Monitoring UI"
+    MinLength: "1"
+    MaxLength: "255"
+    AllowedPattern: '[\x20-\x7E]*'
+    ConstraintDescription: Must contain only ASCII characters.
+  TagEnvironment:
+    Description: Stage type (for Tags)
+    Type: String
+    Default: NonProd
+    AllowedValues:
+      - NonProd
+      - Prod
+  ApplicationPrefix:
+    Description: Application prefix used for naming resources
+    Type: String
+    Default: auto-motive-monitoring
+    MinLength: "1"
+    MaxLength: "255"
+
+  #stack params
+  BranchName:
+    Description: GitHub branch name
+    Type: String
+    Default: develop
+  RepositoryName:
+    Description: GitHub repository name
+    Type: String
+    Default: auto-motive-monitoring-ui
+  GitHubOwner:
+    Type: String
+    Default: kvin97
+  SecretToken:
+    Type: String
+    Default: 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
+    Description: GitHub PAT token for webhook HMAC authentication
+  Environment:
+    Description: Stage type
+    Type: String
+    Default: nonprod
+    AllowedValues:
+      - nonprod
+      - prod
+  NonProdInfraStackName:
+    Description: Name of the NonProd infrastructure stack to import CloudFront distribution ID from
+    Type: String
+    Default: auto-motive-infrastructure-nonprod
+  ProdInfraStackName:
+    Description: Name of the Prod infrastructure stack to import CloudFront distribution ID from
+    Type: String
+    Default: auto-motive-infrastructure-prod
+
+Resources:
+  PipelineWebhook:
+    Type: "AWS::CodePipeline::Webhook"
+    Properties:
+      Authentication: GITHUB_HMAC
+      AuthenticationConfiguration:
+        SecretToken: !Ref SecretToken
+      Filters:
+        - JsonPath: $.ref
+          MatchEquals: "refs/heads/{Branch}"
+      TargetPipeline: !Ref Pipeline
+      TargetAction: Source-Action
+      Name: !Sub ${ApplicationPrefix}-ui-pipeline-webhook
+      TargetPipelineVersion: !GetAtt
+        - Pipeline
+        - Version
+      RegisterWithThirdParty: true
+
+  Pipeline:
+    Type: "AWS::CodePipeline::Pipeline"
+    Properties:
+      Name: !Sub ${ApplicationPrefix}-ui-pipeline
+      RoleArn: !GetAtt CodePipelineRole.Arn
+      ArtifactStore:
+        Location: !Ref PipelineBucket
+        Type: S3
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: Source-Action
+              ActionTypeId:
+                Category: Source
+                Owner: ThirdParty
+                Version: 1
+                Provider: GitHub
+              OutputArtifacts:
+                - Name: !Sub ${ApplicationPrefix}-ui-source-artifact
+              Configuration:
+                Owner: !Ref GitHubOwner
+                Repo: !Ref RepositoryName
+                Branch: !Ref BranchName
+                OAuthToken: !Ref SecretToken
+                PollForSourceChanges: false
+              RunOrder: 1
+        - Name: NonProd
+          Actions:
+            - Name: Deploy-NonProd
+              ActionTypeId:
+                Category: Build
+                Owner: AWS
+                Version: 1
+                Provider: CodeBuild
+              InputArtifacts:
+                - Name: !Sub ${ApplicationPrefix}-ui-source-artifact
+              OutputArtifacts:
+                - Name: !Sub nonprod-${ApplicationPrefix}-ui-build-artifact
+              Configuration:
+                ProjectName: !Ref NonProdCodeBuild
+              RunOrder: 1
+        - Name: Prod
+          Actions:
+            - Name: Deploy-Prod-Approval
+              ActionTypeId:
+                Category: Approval
+                Owner: AWS
+                Provider: Manual
+                Version: "1"
+              RunOrder: 1
+            - Name: Deploy-Prod
+              ActionTypeId:
+                Category: Build
+                Owner: AWS
+                Version: 1
+                Provider: CodeBuild
+              InputArtifacts:
+                - Name: !Sub ${ApplicationPrefix}-ui-source-artifact
+              OutputArtifacts:
+                - Name: !Sub prod-${ApplicationPrefix}-ui-build-artifact
+              Configuration:
+                ProjectName: !Ref ProdCodeBuild
+              RunOrder: 2
+  CodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName:
+        "Fn::Join": ["", ["CodeBuildRole", "-", !Ref "AWS::StackName"]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - "codebuild.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+      Path: /service-role/
+      Policies:
+        - PolicyName: root
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "s3:GetBucketVersioning"
+                  - "s3:PutObject"
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Join ["", [!GetAtt PipelineBucket.Arn, "/*"]]
+              - Effect: Allow
+                Action:
+                  - "s3:ListAllMyBuckets"
+                  - "s3:ListBucket"
+                  - "s3:HeadBucket"
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "s3:GetBucketVersioning"
+                  - "s3:PutObject"
+                  - "s3:PutObjectAcl"
+                  - "s3:DeleteObject"
+                Resource:
+                  - !ImportValue
+                    Fn::Sub: ${NonProdInfraStackName}-S3BucketArn
+                  - !Join
+                    - ""
+                    - - !ImportValue
+                        Fn::Sub: ${NonProdInfraStackName}-S3BucketArn
+                      - "/*"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - cloudfront:CreateInvalidation
+                Resource:
+                  - "*"
+              - Effect: Allow
+                Action:
+                  - "ssm:PutParameter"
+                  - "ssm:DeleteParameter"
+                  - "ssm:GetParameterHistory"
+                  - "ssm:GetParametersByPath"
+                  - "ssm:GetParameters"
+                  - "ssm:GetParameter"
+                  - "ssm:DeleteParameters"
+                  - "ssm:DescribeParameters"
+                Resource: "*"
+  ProdCodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName:
+        "Fn::Join": ["", ["CodeBuildRole-Prod", "-", !Ref "AWS::StackName"]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - "codebuild.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+      Path: /service-role/
+      Policies:
+        - PolicyName: root
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "s3:GetBucketVersioning"
+                  - "s3:PutObject"
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Join ["", [!GetAtt PipelineBucket.Arn, "/*"]]
+              - Effect: Allow
+                Action:
+                  - "s3:ListAllMyBuckets"
+                  - "s3:ListBucket"
+                  - "s3:HeadBucket"
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "s3:GetBucketVersioning"
+                  - "s3:PutObject"
+                  - "s3:PutObjectAcl"
+                  - "s3:DeleteObject"
+                Resource:
+                  - !ImportValue
+                    Fn::Sub: ${ProdInfraStackName}-S3BucketArn
+                  - !Join
+                    - ""
+                    - - !ImportValue
+                        Fn::Sub: ${ProdInfraStackName}-S3BucketArn
+                      - "/*"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - cloudfront:CreateInvalidation
+                Resource:
+                  - "*"
+              - Effect: Allow
+                Action:
+                  - "ssm:PutParameter"
+                  - "ssm:DeleteParameter"
+                  - "ssm:GetParameterHistory"
+                  - "ssm:GetParametersByPath"
+                  - "ssm:GetParameters"
+                  - "ssm:GetParameter"
+                  - "ssm:DeleteParameters"
+                  - "ssm:DescribeParameters"
+                Resource: "*"
+  CodePipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName:
+        "Fn::Join": ["", ["CodePipelineRole", "-", !Ref "AWS::StackName"]]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - "codepipeline.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+      Policies:
+        - PolicyName: root
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "s3:GetBucketVersioning"
+                  - "s3:PutObject"
+                Resource:
+                  - !GetAtt PipelineBucket.Arn
+                  - !Join ["", [!GetAtt PipelineBucket.Arn, "/*"]]
+              - Effect: Allow
+                Action:
+                  - "codebuild:BatchGetBuilds"
+                  - "codebuild:StartBuild"
+                Resource: "*"
+  NonProdCodeBuild:
+    Type: "AWS::CodeBuild::Project"
+    Properties:
+      Name: !Sub ${AWS::StackName}-nonprod-build
+      Description: Access Motors Access Management UI build
+      ServiceRole: !GetAtt CodeBuildRole.Arn
+      Artifacts:
+        Type: CODEPIPELINE
+      Environment:
+        ComputeType: BUILD_GENERAL1_SMALL
+        Type: LINUX_CONTAINER
+        Image: aws/codebuild/standard:5.0
+        EnvironmentVariables:
+          - Name: DISTRIBUTION_ID
+            Value: !ImportValue
+              Fn::Sub: ${NonProdInfraStackName}-CloudFrontDistributionId
+          - Name: DEPLOY_BUCKET_NAME
+            Value: !ImportValue
+              Fn::Sub: ${NonProdInfraStackName}-S3Bucket
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: "buildspec-nonprod.yaml"
+      Tags:
+        - Key: Technical:ApplicationName
+          Value: !Ref ApplicationName
+        - Key: Technical:Environment
+          Value: !Ref TagEnvironment
+        - Key: Technical:PlatformOwner
+          Value: !Ref Owner
+        - Key: Technical:ApplicationSubName
+          Value: !Ref ApplicationSubName
+
+  ProdCodeBuild:
+    Type: "AWS::CodeBuild::Project"
+    Properties:
+      Name: !Sub ${AWS::StackName}-prod-build
+      Description: Access Motors Access Management UI build
+      ServiceRole: !GetAtt ProdCodeBuildRole.Arn
+      Artifacts:
+        Type: CODEPIPELINE
+      Environment:
+        ComputeType: BUILD_GENERAL1_SMALL
+        Type: LINUX_CONTAINER
+        Image: aws/codebuild/standard:5.0
+        EnvironmentVariables:
+          - Name: DISTRIBUTION_ID
+            Value: !ImportValue
+              Fn::Sub: ${ProdInfraStackName}-CloudFrontDistributionId
+          - Name: DEPLOY_BUCKET_NAME
+            Value: !ImportValue
+              Fn::Sub: ${ProdInfraStackName}-S3Bucket
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: "buildspec-prod.yaml"
+      Tags:
+        - Key: Technical:ApplicationName
+          Value: !Ref ApplicationName
+        - Key: Technical:Environment
+          Value: !Ref TagEnvironment
+        - Key: Technical:PlatformOwner
+          Value: !Ref Owner
+        - Key: Technical:ApplicationSubName
+          Value: !Ref ApplicationSubName
+
+  PipelineBucket:
+    Type: "AWS::S3::Bucket"
+    Properties:
+      BucketName: !Sub ${ApplicationPrefix}-pipeline-bucket
+      Tags:
+        - Key: Technical:ApplicationName
+          Value: !Ref ApplicationName
+        - Key: Technical:Environment
+          Value: !Ref TagEnvironment
+        - Key: Technical:PlatformOwner
+          Value: !Ref Owner
+        - Key: Technical:ApplicationSubName
+          Value: !Ref ApplicationSubName
+
+Outputs:
+  PipelineWebhook:
+    Value: !Ref PipelineWebhook
+  Pipeline:
+    Value: !Ref Pipeline
+  NonProdCodeBuild:
+    Value: !Ref NonProdCodeBuild
+  ProdCodeBuild:
+    Value: !Ref ProdCodeBuild
+  CodeBuildRole:
+    Value: !Ref CodeBuildRole
+  ProdCodeBuildRole:
+    Value: !Ref ProdCodeBuildRole
+  CodePipelineRole:
+    Value: !Ref CodePipelineRole
+  PipelineBucket:
+    Value: !Ref PipelineBucket
