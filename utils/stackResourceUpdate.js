@@ -23,23 +23,20 @@ export const stackResourceUpdate = (jsonContent) => {
     // ***************** Parameters update ***********************
     jsonContent.Parameters[GITHUB_OWNER] = {
         Type: "String",
-        Default: "kvin97",
+        Default: "Github Owner Name",
     };
     jsonContent.Parameters[GITHUB_REPO_NAME] = {
         Type: "String",
-        Default: "aws-cft-automation-test-app-ui",
+        Default: "Github Repository Name",
     };
     jsonContent.Parameters[GITHUB_BRANCH] = {
         Type: "String",
-        Default: "main",
+        Default: "Github Repository Branch",
     };
     jsonContent.Parameters[GITHUB_SECRET_TOKEN] = {
         Type: "String",
-        Default: "secret-token",
+        Default: "Github PAT Token",
     };
-
-    // S3ObjectKey is not required for Github source pull
-    // delete jsonContent.Parameters[S3_OBJECT_KEY];
 
     // ***************** Resource update ***********************
     // Resource - delete github webhook integration
@@ -74,38 +71,6 @@ export const stackResourceUpdate = (jsonContent) => {
             RegisterWithThirdParty: true,
         },
     };
-
-    // Resource - update codepipeline role to access SourceS3Bucket
-    // let s3PolicyStatement = null;
-
-    // jsonContent.Resources[CODEPIPELINE_ROLE].Properties.Policies.forEach(
-    //     (policy) => {
-    //         policy.PolicyDocument.Statement.forEach((statement) => {
-    //             if (statement.Action.includes("s3:GetObject")) {
-    //                 s3PolicyStatement = statement;
-    //             }
-    //         });
-    //     },
-    // );
-    // const s3PolicyResource = s3PolicyStatement.Resource;
-
-    // const isPolicyInserted = s3PolicyResource.some(
-    //     (eachResource) =>
-    //         eachResource["!Sub"] === "arn:aws:s3:::${SourceS3Bucket}*" ||
-    //         eachResource["!Sub"] === "arn:aws:s3:::${SourceS3Bucket}/*",
-    // );
-
-    // if (!isPolicyInserted)
-    //     s3PolicyResource.push(
-    //         ...[
-    //             {
-    //                 "!Sub": "arn:aws:s3:::${SourceS3Bucket}*",
-    //             },
-    //             {
-    //                 "!Sub": "arn:aws:s3:::${SourceS3Bucket}/*",
-    //             },
-    //         ],
-    //     );
 
     // Resource - in codepipeline Source stage, replace github integration with S3 source action - This is dummy stage
     const stages = jsonContent.Resources[PIPELINE].Properties.Stages;

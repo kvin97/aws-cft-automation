@@ -2,8 +2,8 @@ import fs from "fs";
 import yaml from "yaml";
 import { IntrinsicTags } from "./constants/intrinsicTags.js";
 import cloudformationStackUpdate, { cloudformationStackValidate } from "./utils/cloudformationStackUpdate.js";
-import { githubUpdatedParameters } from "./constants/stackMigration.js";
 import { stackResourceUpdate } from "./utils/stackResourceUpdate.js";
+import updatableStackDetails from "./constants/updatableStackDetails.js";
 
 const bulkStackUpdate = async () => {
     // Get cfts to update from aws-cfts directory
@@ -23,6 +23,15 @@ const bulkStackUpdate = async () => {
     for (const file of files) {
         try {
             console.log("File Path to be processed: ", file);
+
+            // Fetch updatable parameters for the stack
+            const updatableParameters = updatableStackDetails.
+                find((stackDetails) => {
+                    const filteredStack = stackDetails.stacks.find(stackName => stackName.split('.')[0] === file);
+
+                    return !!filteredStack;
+
+                }).parameters || [];
 
             // Convert YAML files to JSON to simplify the transformation
             const jsonContent = yamlToJson("aws-cfts", file, "old-cfts-json");
@@ -51,7 +60,7 @@ const bulkStackUpdate = async () => {
             // Update the CFT in AWS and create the stack
             await cloudformationStackUpdate(
                 file,
-                githubUpdatedParameters,
+                updatableParameters,
                 "new-cfts",
             );
 
