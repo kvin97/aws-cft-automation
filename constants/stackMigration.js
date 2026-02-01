@@ -20,6 +20,6 @@ export const OUTPUTS_TO_DELETE = [];
 export const githubUpdatedParameters = [
     {
         ParameterKey: GITHUB_SECRET_TOKEN,
-        ParameterValue: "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",
+        ParameterValue: "github-pat-token",
     },
 ];
