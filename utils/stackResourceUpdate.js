@@ -39,7 +39,7 @@ export const stackResourceUpdate = (jsonContent) => {
     };
 
     // ***************** Resource update ***********************
-    // Resource - delete github webhook integration
+    // Resource - deletion of S3 source bucket 
     for (const resource of RESOURCES_TO_DELETE) {
         delete jsonContent.Resources[resource];
     }
